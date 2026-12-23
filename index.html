@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IA Trading</title>
+<style>
+body{font-family:sans-serif;background:#0d1117;color:#fff;text-align:center;padding:30px}
+#prix{font-size:44px;margin:20px}
+#signal{font-size:30px;font-weight:bold}
+</style>
+</head>
+<body>
+<h1>IA Trading</h1>
+<p>Volatility 100 Index</p>
+<div id="prix">...</div>
+<div id="signal">Connexion...</div>
+<p>Signal d'essai, sans garantie de gain.</p>
+<script>
+let p = [];
+const ws = new WebSocket("wss://api.derivws.com/trading/v1/options/ws/public");
+ws.onopen = () => ws.send(JSON.stringify({
+  ticks_history: "R_100", end: "latest", count: 50, style: "ticks", subscribe: 1
+}));
+ws.onmessage = e => {
+  const d = JSON.parse(e.data);
+  if (d.error) return texte("signal", d.error.message);
+  if (d.history) p = d.history.prices.map(Number);
+  if (d.tick) p.push(Number(d.tick.quote));
+  p = p.slice(-50);
+  if (p.length < 30) return;
+  texte("prix", p[p.length-1].toFixed(2));
+  texte("signal", moy(10) > moy(30) ? "📈 HAUSSE" : "📉 BAISSE");
+};
+ws.onclose = () => texte("signal", "Déconnecté, actualise la page");
+function moy(n){ return p.slice(-n).reduce((a,b) => a+b, 0) / n; }
+function texte(id,t){ document.getElementById(id).textContent = t; }
+</script>
+</body>
+</html>
