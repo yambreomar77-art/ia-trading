@@ -3,38 +3,118 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>IA Trading</title>
+<title>Signal Or</title>
 <style>
-body{font-family:sans-serif;background:#0d1117;color:#fff;text-align:center;padding:30px}
-#prix{font-size:44px;margin:20px}
-#signal{font-size:30px;font-weight:bold}
+body{font-family:sans-serif;background:#0d1117;color:#fff;text-align:center;margin:0;padding:12px}
+canvas{width:100%;background:#161b22;border-radius:8px}
+#signal{font-size:28px;font-weight:bold;margin:12px}
+#plan{font-size:18px;line-height:1.7}
+table{width:100%;font-size:13px;border-collapse:collapse}
+td,th{border-bottom:1px solid #30363d;padding:6px 2px}
 </style>
 </head>
 <body>
-<h1>IA Trading</h1>
-<p>Volatility 100 Index</p>
-<div id="prix">...</div>
+<h2>Signal OR (XAUUSD) M5</h2>
 <div id="signal">Connexion...</div>
-<p>Signal d'essai, sans garantie de gain.</p>
+<div id="plan"></div>
+<canvas id="g" width="720" height="640"></canvas>
+<h3>Historique des trades</h3>
+<p id="bilan"></p>
+<table id="liste"></table>
+<p>Simulation sans garantie, frais non comptés. Teste en démo.</p>
 <script>
-let p = [];
+let c = [];
+const $ = id => document.getElementById(id);
 const ws = new WebSocket("wss://api.derivws.com/trading/v1/options/ws/public");
 ws.onopen = () => ws.send(JSON.stringify({
-  ticks_history: "R_100", end: "latest", count: 50, style: "ticks", subscribe: 1
+  ticks_history: "frxXAUUSD", end: "latest", count: 500,
+  style: "candles", granularity: 300, subscribe: 1
 }));
 ws.onmessage = e => {
   const d = JSON.parse(e.data);
-  if (d.error) return texte("signal", d.error.message);
-  if (d.history) p = d.history.prices.map(Number);
-  if (d.tick) p.push(Number(d.tick.quote));
-  p = p.slice(-50);
-  if (p.length < 30) return;
-  texte("prix", p[p.length-1].toFixed(2));
-  texte("signal", moy(10) > moy(30) ? "📈 HAUSSE" : "📉 BAISSE");
+  if (d.error) { $("signal").textContent = d.error.message; return; }
+  if (d.candles) c = d.candles.map(b => bougie(b.epoch, b));
+  if (d.ohlc) {
+    const b = bougie(d.ohlc.open_time, d.ohlc);
+    if (c.length && c[c.length-1].t === b.t) c[c.length-1] = b;
+    else c.push(b);
+    c = c.slice(-500);
+  }
+  if (c.length > 30) calcul();
 };
-ws.onclose = () => texte("signal", "Déconnecté, actualise la page");
-function moy(n){ return p.slice(-n).reduce((a,b) => a+b, 0) / n; }
-function texte(id,t){ document.getElementById(id).textContent = t; }
+ws.onclose = () => $("signal").textContent = "Déconnecté, actualise";
+function bougie(t,b){ return {t:+t, o:+b.open, h:+b.high, l:+b.low, c:+b.close}; }
+function moy(i,n){ let s=0; for(let k=i-n+1;k<=i;k++) s+=c[k].c; return s/n; }
+function atr(i){
+  let s=0;
+  for(let k=i-13;k<=i;k++) s+=Math.max(c[k].h-c[k].l, Math.abs(c[k].h-c[k-1].c), Math.abs(c[k].l-c[k-1].c));
+  return s/14;
+}
+function calcul(){
+  const trades=[]; let ouvert=null;
+  for(let i=22;i<c.length-1;i++){
+    const b=c[i];
+    if(ouvert){
+      const s=ouvert.s;
+      if(s>0 ? b.l<=ouvert.sl : b.h>=ouvert.sl) ouvert.r="❌";
+      else if(s>0 ? b.h>=ouvert.tp : b.l<=ouvert.tp) ouvert.r="✅";
+      if(ouvert.r!=="⏳") ouvert=null;
+      continue;
+    }
+    const avant=moy(i-1,9)-moy(i-1,21), now=moy(i,9)-moy(i,21);
+    let s=0;
+    if(avant<=0 && now>0) s=1;
+    if(avant>=0 && now<0) s=-1;
+    if(s){
+      const a=atr(i);
+      ouvert={t:b.t, s:s, e:b.c, sl:b.c-s*1.5*a, tp:b.c+s*3*a, r:"⏳"};
+      trades.push(ouvert);
+    }
+  }
+  const prix=c[c.length-1].c;
+  if(ouvert){
+    $("signal").textContent=(ouvert.s>0?"📈 ACHAT":"📉 VENTE")+" en cours";
+    $("plan").innerHTML="Prix : "+prix.toFixed(2)+
+      "<br>Entrée : "+ouvert.e.toFixed(2)+" à "+heure(ouvert.t+300)+
+      "<br>SL : "+ouvert.sl.toFixed(2)+" (écart "+Math.abs(ouvert.e-ouvert.sl).toFixed(2)+")"+
+      "<br>TP : "+ouvert.tp.toFixed(2)+" (écart "+Math.abs(ouvert.e-ouvert.tp).toFixed(2)+")";
+  } else {
+    $("signal").textContent="⏸️ ATTENDRE";
+    $("plan").textContent="Prix : "+prix.toFixed(2);
+  }
+  const g=trades.filter(t=>t.r==="✅").length, p=trades.filter(t=>t.r==="❌").length;
+  $("bilan").textContent="Gagnés : "+g+" | Perdus : "+p;
+  $("liste").innerHTML="<tr><th>Heure</th><th>Type</th><th>Entrée</th><th>SL</th><th>TP</th><th></th></tr>"+
+    trades.slice().reverse().map(t=>"<tr><td>"+heure(t.t+300)+"</td><td>"+(t.s>0?"Achat":"Vente")+
+    "</td><td>"+t.e.toFixed(2)+"</td><td>"+t.sl.toFixed(2)+"</td><td>"+t.tp.toFixed(2)+
+    "</td><td>"+t.r+"</td></tr>").join("");
+  dessin(trades,ouvert);
+}
+function heure(t){
+  return new Date(t*1000).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+}
+function dessin(trades,o){
+  const x=$("g").getContext("2d"), v=c.slice(-60);
+  let min=Math.min(...v.map(b=>b.l)), max=Math.max(...v.map(b=>b.h));
+  if(o){ min=Math.min(min,o.sl,o.tp); max=Math.max(max,o.sl,o.tp); }
+  const y=p=>600-(p-min)/(max-min||1)*560;
+  x.clearRect(0,0,720,640);
+  x.font="22px sans-serif";
+  v.forEach((b,i)=>{
+    const px=10+i*10;
+    x.fillStyle=x.strokeStyle=b.c>=b.o?"#26a69a":"#ef5350";
+    x.lineWidth=2;
+    x.beginPath(); x.moveTo(px,y(b.h)); x.lineTo(px,y(b.l)); x.stroke();
+    x.fillRect(px-3,y(Math.max(b.o,b.c)),7,Math.max(2,Math.abs(y(b.o)-y(b.c))));
+    const t=trades.find(t=>t.t===b.t);
+    if(t){ x.fillStyle="#fff"; x.fillText(t.s>0?"▲":"▼",px-9,t.s>0?y(b.l)+26:y(b.h)-8); }
+  });
+  if(o) [["Entrée",o.e,"#fff"],["SL",o.sl,"#ff5252"],["TP",o.tp,"#00e676"]].forEach(([n,p,k])=>{
+    x.strokeStyle=x.fillStyle=k;
+    x.beginPath(); x.moveTo(0,y(p)); x.lineTo(720,y(p)); x.stroke();
+    x.fillText(n+" "+p.toFixed(2),545,y(p)-6);
+  });
+}
 </script>
 </body>
 </html>
